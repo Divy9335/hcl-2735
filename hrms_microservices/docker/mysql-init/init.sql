@@ -1,0 +1,2 @@
+CREATE DATABASE IF NOT EXISTS hrms_hrmsdatabase;
+CREATE DATABASE IF NOT EXISTS hrms_payroll;

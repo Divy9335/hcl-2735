@@ -1,54 +1,128 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Building2,
   CalendarCheck,
   DollarSign,
   LayoutDashboard,
-  Settings,
+  LogOut,
+  Menu,
+  Server,
   Users,
   X,
 } from 'lucide-react';
-import { getApiBaseUrl, setApiBaseUrl } from './api/hrmsApi';
+import { employeeApi } from './api/hrmsApi';
+import { getInitials } from './utils/format';
+import LoginScreen from './components/LoginScreen';
 import DashboardPage from './components/DashboardPage';
 import EmployeePage from './components/EmployeePage';
 import AttendancePage from './components/AttendancePage';
 import PayrollPage from './components/PayrollPage';
+import SettingsModal from './components/SettingsModal';
+import ToastContainer from './components/ToastContainer';
 
 const NAV_ITEMS = [
-  { id: 'dashboard', label: 'Overview & Endpoints', icon: LayoutDashboard },
-  { id: 'employees', label: 'Employees', icon: Users },
-  { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
-  { id: 'payroll', label: 'Payroll & Salary', icon: DollarSign },
+  { id: 'dashboard', label: 'Dashboard', subtitle: 'Organization pulse & quick timeclock', icon: LayoutDashboard },
+  { id: 'employees', label: 'Employees', subtitle: 'Directory, profiles & onboarding', icon: Users },
+  { id: 'attendance', label: 'Attendance', subtitle: 'Shift logs, clock-in/out & calendar', icon: CalendarCheck },
+  { id: 'payroll', label: 'Payroll', subtitle: 'Salary structures, runs & payslips', icon: DollarSign },
 ];
 
+const SESSION_KEY = 'pulsehr_session';
+
 export default function App() {
+  const [session, setSession] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem(SESSION_KEY);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [employees, setEmployees] = useState([]);
   const [activeEmployee, setActiveEmployee] = useState(null);
-  const [showSettings, setShowSettings] = useState(false);
-  const [gatewayUrl, setGatewayUrl] = useState(getApiBaseUrl());
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [toasts, setToasts] = useState([]);
+  const [gatewayUp, setGatewayUp] = useState(null);
+
+  const notify = useCallback((type, title, detail = '') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev, { id, type, title, detail }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  const dismissToast = (id) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const refreshEmployees = useCallback(async () => {
+    try {
+      const list = await employeeApi.getAll();
+      const normalized = Array.isArray(list) ? list : [];
+      setEmployees(normalized);
+      setGatewayUp(true);
+    } catch {
+      setGatewayUp(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (session) {
+      refreshEmployees();
+      if (session.user?.empId) {
+        setActiveEmployee(session.user);
+      }
+    }
+  }, [session, refreshEmployees]);
+
+  const handleAuthenticated = (nextSession) => {
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
+    setSession(nextSession);
+    if (nextSession.user?.empId) {
+      setActiveEmployee(nextSession.user);
+    }
+  };
+
+  const handleLogout = () => {
+    sessionStorage.removeItem(SESSION_KEY);
+    setSession(null);
+    setActiveEmployee(null);
+    setActiveTab('dashboard');
+  };
 
   const currentNav = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
 
-  const handleSaveGateway = (e) => {
-    e.preventDefault();
-    const saved = setApiBaseUrl(gatewayUrl);
-    setGatewayUrl(saved);
-    setShowSettings(false);
-  };
+  if (!session) {
+    return (
+      <>
+        <LoginScreen onAuthenticated={handleAuthenticated} notify={notify} />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      {mobileNavOpen && (
+        <div className="sidebar-backdrop" onClick={() => setMobileNavOpen(false)} />
+      )}
+
+      <aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`}>
         <div className="brand">
           <div className="brand-icon">
             <Building2 size={20} />
           </div>
           <div>
-            <div className="brand-title">HRMS Portal</div>
-            <div className="brand-sub">Microservices Console</div>
+            <div className="brand-title">PulseHR</div>
+            <div className="brand-sub">Workforce &amp; Payroll</div>
           </div>
         </div>
 
+        <div className="nav-section-label">Workspace</div>
         <nav className="nav-list">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -56,7 +130,10 @@ export default function App() {
               <button
                 key={item.id}
                 className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileNavOpen(false);
+                }}
               >
                 <Icon size={17} />
                 <span>{item.label}</span>
@@ -66,122 +143,130 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
-          {activeEmployee ? (
-            <div className="active-emp-pill">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>Active Employee</span>
-                <button
-                  type="button"
-                  onClick={() => setActiveEmployee(null)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: '#94a3b8',
-                    cursor: 'pointer',
-                    padding: 0,
-                  }}
-                  title="Clear active employee"
-                >
-                  <X size={13} />
-                </button>
-              </div>
-              <strong>
-                #{activeEmployee.empId} · {activeEmployee.empName}
-              </strong>
-              <span style={{ fontSize: 11 }}>{activeEmployee.designation}</span>
+          <div className="user-session-card">
+            <div className="avatar dark">{getInitials(session.user?.empName)}</div>
+            <div className="user-session-info">
+              <strong>{session.user?.empName || 'HR Admin'}</strong>
+              <span>
+                {session.user?.empId ? `#${session.user.empId} · ` : ''}
+                {session.user?.designation || 'People Ops'}
+              </span>
             </div>
-          ) : (
-            <div style={{ marginBottom: 10 }}>
-              No active employee selected. Find or add one in Employees.
-            </div>
-          )}
-          <div>Gateway: {gatewayUrl || 'Vite Proxy (:8080)'}</div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Sign out"
+              style={{
+                background: 'none',
+                border: 'none',
+                color: '#94a3b8',
+                cursor: 'pointer',
+                padding: 4,
+              }}
+            >
+              <LogOut size={15} />
+            </button>
+          </div>
         </div>
       </aside>
 
       <div className="main-area">
         <header className="topbar">
-          <div className="topbar-title">
-            <h1>{currentNav.label}</h1>
-            <p>
-              Connected to <span className="mono">attendance-service</span> &amp;{' '}
-              <span className="mono">payroll-service</span> via{' '}
-              <span className="mono">hrmsApiGateway</span>
-            </p>
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon mobile-menu-btn"
+              onClick={() => setMobileNavOpen((v) => !v)}
+              aria-label="Toggle navigation"
+            >
+              {mobileNavOpen ? <X size={18} /> : <Menu size={18} />}
+            </button>
+            <div className="topbar-title">
+              <h1>{currentNav.label}</h1>
+              <p>{currentNav.subtitle}</p>
+            </div>
           </div>
 
           <div className="topbar-actions">
+            {employees.length > 0 && (
+              <select
+                className="input-inline"
+                style={{ width: 210, padding: '6px 10px', fontSize: 12.5 }}
+                value={activeEmployee?.empId ? String(activeEmployee.empId) : ''}
+                onChange={(e) => {
+                  const found = employees.find((emp) => String(emp.empId) === e.target.value);
+                  setActiveEmployee(found || null);
+                }}
+                title="Active employee context"
+              >
+                <option value="">Active Employee: None</option>
+                {employees.map((emp) => (
+                  <option key={emp.empId} value={String(emp.empId)}>
+                    #{emp.empId} · {emp.empName}
+                  </option>
+                ))}
+              </select>
+            )}
+
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => setShowSettings((v) => !v)}
+              onClick={() => setSettingsOpen(true)}
             >
-              <Settings size={14} /> API Gateway Settings
+              <span className={`status-dot ${gatewayUp === false ? 'down' : 'up'}`} />
+              <Server size={14} /> System
             </button>
           </div>
         </header>
 
         <main className="content">
-          {showSettings && (
-            <div className="card" style={{ marginBottom: 20 }}>
-              <div className="card-header">
-                <div>
-                  <h2 className="card-title">API Gateway Base URL</h2>
-                  <p className="card-subtitle">
-                    Leave blank to use Vite&apos;s built-in proxy to{' '}
-                    <span className="mono">http://localhost:8080</span> (recommended to avoid CORS).
-                  </p>
-                </div>
-              </div>
-              <form onSubmit={handleSaveGateway} style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <input
-                  type="text"
-                  placeholder="Blank for Vite proxy, or http://localhost:8080"
-                  value={gatewayUrl}
-                  onChange={(e) => setGatewayUrl(e.target.value)}
-                  style={{
-                    flex: 1,
-                    minWidth: 260,
-                    padding: '9px 12px',
-                    border: '1px solid var(--border-strong)',
-                    borderRadius: 8,
-                    fontSize: 13.5,
-                  }}
-                />
-                <button type="submit" className="btn btn-primary btn-sm">
-                  Save
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setGatewayUrl('');
-                    setApiBaseUrl('');
-                    setShowSettings(false);
-                  }}
-                >
-                  Reset to Proxy
-                </button>
-              </form>
-            </div>
-          )}
-
           {activeTab === 'dashboard' && (
-            <DashboardPage activeEmployee={activeEmployee} onNavigate={setActiveTab} />
+            <DashboardPage
+              session={session}
+              employees={employees}
+              activeEmployee={activeEmployee}
+              onSelectEmployee={setActiveEmployee}
+              onNavigate={setActiveTab}
+              notify={notify}
+            />
           )}
           {activeTab === 'employees' && (
             <EmployeePage
+              employees={employees}
               activeEmployee={activeEmployee}
               onSelectEmployee={setActiveEmployee}
+              onRefreshEmployees={refreshEmployees}
+              onNavigate={setActiveTab}
+              notify={notify}
             />
           )}
           {activeTab === 'attendance' && (
-            <AttendancePage activeEmployee={activeEmployee} />
+            <AttendancePage
+              employees={employees}
+              activeEmployee={activeEmployee}
+              notify={notify}
+            />
           )}
-          {activeTab === 'payroll' && <PayrollPage activeEmployee={activeEmployee} />}
+          {activeTab === 'payroll' && (
+            <PayrollPage
+              employees={employees}
+              activeEmployee={activeEmployee}
+              notify={notify}
+            />
+          )}
         </main>
       </div>
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={() => {
+          notify('info', 'Gateway URL updated');
+          refreshEmployees();
+        }}
+      />
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
-
